@@ -126,6 +126,10 @@ func (l *leaf) load_partial(store *Store) error {
 }
 
 func (l *leaf) loadfullleaffromstore(store *Store) error { // loading leaf from store
+	return l.loadLeafWithLimit(store, ^uint64(0))
+}
+
+func (l *leaf) loadLeafWithLimit(store *Store, maxValueBytes uint64) error {
 	//fmt.Printf("loading leaf findex %d fpos %d\n", l.findex, l.fpos)
 	if l.findex <= 0 && l.fpos <= 0 {
 		return xerrors.Errorf("Invalid findex %d fpos %d", l.findex, l.fpos)
@@ -135,7 +139,7 @@ func (l *leaf) loadfullleaffromstore(store *Store) error { // loading leaf from 
 
 read_again:
 
-	_, err := store.read(l.findex, l.fpos, buf[:]) // atleast keylen, key, valuelen will be available in this read, if value is small,it's also available
+	n, err := store.read(l.findex, l.fpos, buf[:])
 	if err != nil && err != io.EOF {
 		return err
 	}
@@ -145,18 +149,27 @@ read_again:
 	l.key = l.keybuf[:0]
 	l.value = l.value[:0]
 
-	if value, bytecount := binary.Uvarint(buf[:]); bytecount > 0 {
+	if value, bytecount := binary.Uvarint(buf[:n]); bytecount > 0 && value <= uint64(n-bytecount) {
 		l.key = append(l.keybuf[:0], buf[bytecount:uint64(bytecount)+value]...)
 		done += bytecount + int(value)
 	} else {
 		return xerrors.Errorf("invalid key size")
 	}
 
-	if value, bytecount := binary.Uvarint(buf[done:]); bytecount > 0 {
+	if value, bytecount := binary.Uvarint(buf[done:n]); bytecount > 0 {
+		if value > maxValueBytes {
+			return ErrValueTooLarge
+		}
+		if value > uint64(int(^uint(0)>>1)-done-bytecount) {
+			return xerrors.Errorf("invalid value size")
+		}
 
 		if done+bytecount+int(value) > len(buf) {
 			buf = make([]byte, done+bytecount+int(value), done+bytecount+int(value))
 			goto read_again
+		}
+		if done+bytecount+int(value) > n {
+			return io.ErrUnexpectedEOF
 		}
 		//fmt.Printf("value %d bytecount %d done %d len(buf) %d\n", value,bytecount, done, len(buf))
 		l.value = append(l.value, buf[done+bytecount:done+bytecount+int(value)]...)

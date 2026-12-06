@@ -107,6 +107,11 @@ func Commit(trees ...*Tree) (committed_version uint64, err error) {
 	if len(trees) == 0 {
 		return 0, nil
 	}
+	for _, tree := range trees {
+		if tree.store.readOnly {
+			return 0, fmt.Errorf("cannot commit to a read-only Graviton store")
+		}
+	}
 
 	trees[0].store.commitsync.Lock()
 	defer trees[0].store.commitsync.Unlock()

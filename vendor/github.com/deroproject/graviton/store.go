@@ -34,6 +34,7 @@ type Store struct {
 	storage_layer storage_layer_type // identify storage layer
 
 	base_directory string
+	readOnly       bool
 
 	files  map[uint32]*file
 	findex uint32
@@ -42,7 +43,7 @@ type Store struct {
 
 	//internal_value_root *inner // internal append only value root
 	commitsync sync.RWMutex // used to sync altroots value root, versioned root
-	discsync   sync.Mutex   // used to syncronise disc swrites
+	discsync   sync.RWMutex // protects file map, append positions and in-memory file buffers
 }
 
 // start a  new memory backed store which may be useful for testing and other temporaray use cases.
@@ -61,6 +62,17 @@ func NewDiskStore(basepath string) (*Store, error) {
 	return s.init()
 }
 
+// OpenReadOnlyDiskStore opens an existing store without creating files or
+// acquiring writable handles. Use a consistent snapshot of the directory.
+func OpenReadOnlyDiskStore(basepath string) (*Store, error) {
+	s := &Store{storage_layer: disk, base_directory: basepath, files: map[uint32]*file{}, readOnly: true}
+	if err := s.loadfiles(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
 func (store *Store) Close() {
 
 	switch store.storage_layer {
@@ -68,7 +80,9 @@ func (store *Store) Close() {
 		for _, f := range store.files {
 			f.diskfile.Close()
 		}
-		store.versionrootfile.diskfile.Close()
+		if store.versionrootfile != nil {
+			store.versionrootfile.diskfile.Close()
+		}
 
 	case memory:
 		for _, f := range store.files {
@@ -105,11 +119,25 @@ func (s *Store) uint_to_filename(n uint32) string {
 // we may need to increase file handles
 func (s *Store) loadfiles() error {
 
+	dataFlags := os.O_RDWR
+	indexFlags := os.O_CREATE | os.O_RDWR
+	if s.readOnly {
+		dataFlags, indexFlags = os.O_RDONLY, os.O_RDONLY
+	}
 	if s.storage_layer == disk {
-		if file_handle, err := os.OpenFile(filepath.Join(s.base_directory, "version_root.bin"), os.O_CREATE|os.O_RDWR, 0600); err != nil {
+		if file_handle, err := os.OpenFile(filepath.Join(s.base_directory, "version_root.bin"), indexFlags, 0600); err != nil {
 			return xerrors.Errorf("%w:  index %d, filename %s", err, s.findex, s.uint_to_filename(uint32(s.findex)))
 		} else {
 			s.versionrootfile = &file{diskfile: file_handle}
+			if s.readOnly {
+				info, err := file_handle.Stat()
+				if err != nil {
+					return err
+				}
+				if !info.Mode().IsRegular() || info.Size() == 0 || info.Size()%8 != 0 {
+					return fmt.Errorf("invalid Graviton version index")
+				}
+			}
 		}
 	} else if s.storage_layer == memory {
 		s.versionrootfile = &file{memoryfile: []byte{}, size: uint32(0)}
@@ -127,12 +155,18 @@ func (s *Store) loadfiles() error {
 			if os.IsNotExist(err) { // path/to/whatever does not exist
 				break
 			}
+			if err != nil {
+				return err
+			}
 
 			if finfo != nil && finfo.IsDir() {
 				return fmt.Errorf("expected file but found directory at path %s", filename)
 			}
+			if s.readOnly && (!finfo.Mode().IsRegular() || finfo.Size() < 1 || finfo.Size() > int64(MAX_FILE_SIZE)) {
+				return fmt.Errorf("invalid Graviton data file %s", filename)
+			}
 
-			file_handle, err := os.OpenFile(filename, os.O_RDWR, 0600)
+			file_handle, err := os.OpenFile(filename, dataFlags, 0600)
 			if err != nil {
 				return fmt.Errorf("%s: filename:%s", err, filename)
 			}
@@ -148,6 +182,9 @@ func (s *Store) loadfiles() error {
 	}
 
 	if len(s.files) == 0 {
+		if s.readOnly {
+			return fmt.Errorf("no Graviton data file in %s", s.base_directory)
+		}
 		return s.create_first_file()
 	}
 
@@ -184,12 +221,11 @@ func (s *Store) write(buf []byte) (uint32, uint32, error) {
 	var err error
 
 	s.discsync.Lock()
-	//defer s.discsync.Unlock() // defer has been removed to removed overhead
+	defer s.discsync.Unlock()
 
 	cfile, ok := s.files[s.findex]
 
 	if !ok || len(s.files) < 1 {
-		s.discsync.Unlock()
 		return 0, 0, fmt.Errorf("invalid file structures")
 	}
 
@@ -200,11 +236,9 @@ func (s *Store) write(buf []byte) (uint32, uint32, error) {
 		if s.storage_layer == disk {
 			err := os.MkdirAll(filepath.Dir(s.uint_to_filename(uint32(s.findex))), 0700)
 			if err != nil {
-				s.discsync.Unlock()
 				return 0, 0, fmt.Errorf("direction creation err %s  filename %s \n", err, s.uint_to_filename(s.findex))
 			}
 			if file_handle, err := os.OpenFile(s.uint_to_filename(uint32(s.findex)), os.O_CREATE|os.O_RDWR, 0600); err != nil {
-				s.discsync.Unlock()
 				return 0, 0, xerrors.Errorf("%w:  index %d, filename %s", err, s.findex, s.uint_to_filename(uint32(s.findex)))
 			} else {
 				s.files[s.findex] = &file{diskfile: file_handle}
@@ -234,12 +268,13 @@ func (s *Store) write(buf []byte) (uint32, uint32, error) {
 	}
 
 	cfile.size += uint32(done)
-	s.discsync.Unlock()
 	return s.findex, pos, err
 
 }
 
 func (s *Store) read(findex, fpos uint32, buf []byte) (int, error) {
+	s.discsync.RLock()
+	defer s.discsync.RUnlock()
 	if cfile, ok := s.files[findex]; !ok {
 		return 0, fmt.Errorf("findex not available") //xerrors.Errorf("data file (indexed at %d) is NOT available", findex)
 	} else {
@@ -296,10 +331,13 @@ func (s *Store) writeVersionData(version uint64, findex, fpos uint32) error {
 
 // versions are 1 based
 func (s *Store) ReadVersionData(version uint64) (findex uint32, fpos uint32, err error) {
-	var buf [512]byte
+	s.discsync.RLock()
+	defer s.discsync.RUnlock()
+	return s.readVersionDataLocked(version)
+}
 
-	s.discsync.Lock()
-	defer s.discsync.Unlock()
+func (s *Store) readVersionDataLocked(version uint64) (findex uint32, fpos uint32, err error) {
+	var buf [512]byte
 
 	version--
 	if s.storage_layer == disk {
@@ -324,6 +362,8 @@ func (s *Store) ReadVersionData(version uint64) (findex uint32, fpos uint32, err
 }
 
 func (s *Store) findhighestsnapshotinram() (index int, version uint64, findex, fpos uint32, err error) {
+	s.discsync.RLock()
+	defer s.discsync.RUnlock()
 	if s.storage_layer == disk {
 		var fstat os.FileInfo
 		if fstat, err = s.versionrootfile.diskfile.Stat(); err != nil {
@@ -332,7 +372,7 @@ func (s *Store) findhighestsnapshotinram() (index int, version uint64, findex, f
 		if version = uint64(fstat.Size() / 8); version == 0 {
 			return
 		}
-		findex, fpos, err = s.ReadVersionData(version)
+		findex, fpos, err = s.readVersionDataLocked(version)
 
 	} else if s.storage_layer == memory {
 		version = uint64(len(s.versionrootfile.memoryfile) / 8)
@@ -340,7 +380,7 @@ func (s *Store) findhighestsnapshotinram() (index int, version uint64, findex, f
 			return
 		}
 
-		findex, fpos, err = s.ReadVersionData(version)
+		findex, fpos, err = s.readVersionDataLocked(version)
 	} else {
 		err = fmt.Errorf("unknown storage layer")
 	}

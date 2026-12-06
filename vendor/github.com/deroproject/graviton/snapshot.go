@@ -71,6 +71,10 @@ func (store *Store) loadrootusingpos(findex, fpos uint32) (string, *inner, error
 
 // load tree using the specfic global version
 func (s *Snapshot) loadTree(key []byte) (tree *Tree, err error) {
+	return s.openTree(key, true)
+}
+
+func (s *Snapshot) openTree(key []byte, hashRoot bool) (tree *Tree, err error) {
 
 	var bname string
 	var root *inner
@@ -79,7 +83,9 @@ func (s *Snapshot) loadTree(key []byte) (tree *Tree, err error) {
 
 		if bname, root, err = s.store.loadrootusingpos(decode(position)); err == nil {
 			tree = &Tree{store: s.store, root: root, treename: bname, snapshot_version: s.version}
-			tree.Hash()
+			if hashRoot {
+				tree.Hash()
+			}
 		}
 	}
 
@@ -88,6 +94,10 @@ func (s *Snapshot) loadTree(key []byte) (tree *Tree, err error) {
 
 // Load a versioned tree from the store all trees have there own version number
 func (s *Snapshot) GetTreeWithVersion(treename string, version uint64) (*Tree, error) {
+	return s.openTreeVersion(treename, version, true)
+}
+
+func (s *Snapshot) openTreeVersion(treename string, version uint64, hashRoot bool) (*Tree, error) {
 	var buf = [512]byte{':'}
 
 	if err := check_tree_name(treename); err != nil {
@@ -101,7 +111,7 @@ func (s *Snapshot) GetTreeWithVersion(treename string, version uint64) (*Tree, e
 	done := 1
 	done += copy(buf[done:], []byte(treename))
 	done += binary.PutUvarint(buf[done:], version)
-	return s.loadTree(buf[:done])
+	return s.openTree(buf[:done], hashRoot)
 }
 
 // Gets the snapshot version number

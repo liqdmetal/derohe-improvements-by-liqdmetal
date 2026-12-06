@@ -314,6 +314,7 @@ var historical_apis = handler.Map{"getinfo": handler.New(GetInfo),
 	"getblocktemplate":           handler.New(GetBlockTemplate),
 	"getencryptedbalance":        handler.New(GetEncryptedBalance),
 	"getsc":                      handler.New(GetSC),
+	"getscproof":                 handler.New(GetSCProof),
 	"getgasestimate":             handler.New(GetGasEstimate),
 	"nametoaddress":              handler.New(NameToAddress)}
 
@@ -336,6 +337,7 @@ var servicemux = handler.ServiceMap{
 		"GetBlockTemplate":           handler.New(GetBlockTemplate),
 		"GetEncryptedBalance":        handler.New(GetEncryptedBalance),
 		"GetSC":                      handler.New(GetSC),
+		"GetSCProof":                 handler.New(GetSCProof),
 		"GetGasEstimate":             handler.New(GetGasEstimate),
 		"NameToAddress":              handler.New(NameToAddress),
 	},
