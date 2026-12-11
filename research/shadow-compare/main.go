@@ -1,8 +1,9 @@
-// Command shadow-compare compares two offline DERO HF3 snapshot manifests.
+// Command shadow-compare compares offline DERO HF3 snapshot exports against a fixed plan.
 package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,22 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 )
+
+type build struct {
+	Revision  string `json:"revision"`
+	BinarySHA string `json:"binary_sha256"`
+}
+
+type plan struct {
+	Schema    string    `json:"schema"`
+	Network   string    `json:"network"`
+	GenesisID string    `json:"genesis_id"`
+	Baseline  build     `json:"baseline"`
+	Candidate build     `json:"candidate"`
+	Required  []*uint64 `json:"required_topoheights"`
+}
 
 type checkpoint struct {
 	TopoHeight *uint64 `json:"topoheight"`
@@ -19,11 +35,10 @@ type checkpoint struct {
 }
 
 type manifest struct {
-	Schema      string       `json:"schema"`
-	Network     string       `json:"network"`
-	GenesisID   string       `json:"genesis_id"`
-	Revision    string       `json:"revision"`
-	BinarySHA   string       `json:"binary_sha256"`
+	Schema    string `json:"schema"`
+	Network   string `json:"network"`
+	GenesisID string `json:"genesis_id"`
+	build
 	Checkpoints []checkpoint `json:"checkpoints"`
 }
 
@@ -35,35 +50,55 @@ type finding struct {
 }
 
 type report struct {
-	Status             string    `json:"status"`
-	BaselineRevision   string    `json:"baseline_revision"`
-	BaselineBinarySHA  string    `json:"baseline_binary_sha256"`
-	CandidateRevision  string    `json:"candidate_revision"`
-	CandidateBinarySHA string    `json:"candidate_binary_sha256"`
-	Compared           int       `json:"compared_checkpoints"`
-	Missing            []finding `json:"missing"`
-	Mismatches         []finding `json:"mismatches"`
-	Limit              string    `json:"limit"`
+	Status        string            `json:"status"`
+	Baseline      build             `json:"baseline"`
+	Candidate     build             `json:"candidate"`
+	InputSHA256   map[string]string `json:"input_files_sha256"`
+	Requested     int               `json:"requested_checkpoints"`
+	Compared      int               `json:"block_ids_compared"`
+	StateCompared int               `json:"state_roots_compared"`
+	ExtraIgnored  int               `json:"extra_observations_ignored"`
+	Missing       []finding         `json:"missing"`
+	Mismatches    []finding         `json:"mismatches"`
+	Limit         string            `json:"limit"`
 }
 
-func validHex(s string, bytes int) bool {
-	if len(s) != 2*bytes {
+func validHex(s string, size int) bool {
+	if len(s) != 2*size {
 		return false
 	}
 	raw, err := hex.DecodeString(s)
 	return err == nil && s == hex.EncodeToString(raw)
 }
 
-func checked(m manifest) (map[uint64]checkpoint, error) {
-	if m.Schema != "dero-hf3-shadow-v1" || m.Network == "" ||
-		!validHex(m.GenesisID, 32) || !validHex(m.Revision, 20) ||
-		!validHex(m.BinarySHA, 32) || len(m.Checkpoints) > 10000 {
-		return nil, errors.New("invalid manifest schema, build identity, or checkpoint count")
+func validBuild(b build) bool { return validHex(b.Revision, 20) && validHex(b.BinarySHA, 32) }
+
+func checkPlan(p plan) ([]uint64, error) {
+	if p.Schema != "dero-hf3-shadow-plan-v1" || p.Network == "" || !validHex(p.GenesisID, 32) ||
+		!validBuild(p.Baseline) || !validBuild(p.Candidate) || len(p.Required) == 0 || len(p.Required) > 10000 {
+		return nil, errors.New("invalid plan schema, network, build identity, or required checkpoint count")
+	}
+	heights := make([]uint64, 0, len(p.Required))
+	seen := make(map[uint64]bool, len(p.Required))
+	for _, h := range p.Required {
+		if h == nil || seen[*h] {
+			return nil, errors.New("required topoheights must be non-null and unique")
+		}
+		seen[*h] = true
+		heights = append(heights, *h)
+	}
+	sort.Slice(heights, func(i, j int) bool { return heights[i] < heights[j] })
+	return heights, nil
+}
+
+func checked(m manifest, p plan, want build) (map[uint64]checkpoint, error) {
+	if m.Schema != "dero-hf3-shadow-v1" || m.Network != p.Network || m.GenesisID != p.GenesisID ||
+		m.build != want || len(m.Checkpoints) > 10000 {
+		return nil, errors.New("manifest network, genesis, schema, or build does not match the plan, or checkpoint limit exceeded")
 	}
 	out := make(map[uint64]checkpoint, len(m.Checkpoints))
 	for _, c := range m.Checkpoints {
-		if c.TopoHeight == nil || !validHex(c.BlockID, 32) ||
-			(c.StateRoot != "" && !validHex(c.StateRoot, 32)) {
+		if c.TopoHeight == nil || !validHex(c.BlockID, 32) || (c.StateRoot != "" && !validHex(c.StateRoot, 32)) {
 			return nil, errors.New("invalid checkpoint height or hash")
 		}
 		h := *c.TopoHeight
@@ -75,35 +110,31 @@ func checked(m manifest) (map[uint64]checkpoint, error) {
 	return out, nil
 }
 
-func compare(base, candidate manifest) (report, error) {
-	b, e := checked(base)
+func compare(p plan, base, candidate manifest) (report, error) {
+	heights, e := checkPlan(p)
+	if e != nil {
+		return report{}, e
+	}
+	b, e := checked(base, p, p.Baseline)
 	if e != nil {
 		return report{}, fmt.Errorf("baseline: %w", e)
 	}
-	c, e := checked(candidate)
+	c, e := checked(candidate, p, p.Candidate)
 	if e != nil {
 		return report{}, fmt.Errorf("candidate: %w", e)
 	}
-	if base.Network != candidate.Network || base.GenesisID != candidate.GenesisID {
-		return report{}, errors.New("manifests must describe the same network and genesis")
-	}
-
-	r := report{Status: "match", BaselineRevision: base.Revision, BaselineBinarySHA: base.BinarySHA,
-		CandidateRevision: candidate.Revision, CandidateBinarySHA: candidate.BinarySHA, Missing: []finding{}, Mismatches: []finding{},
-		Limit: "Equal exported records are not chain validation, proof parity, or mainnet readiness."}
-	heights := make([]uint64, 0, len(b)+len(c))
-	for h := range b {
-		heights = append(heights, h)
-	}
-	for h := range c {
-		if _, present := b[h]; !present {
-			heights = append(heights, h)
-		}
-	}
-	sort.Slice(heights, func(i, j int) bool { return heights[i] < heights[j] })
+	r := report{Status: "match", Baseline: p.Baseline, Candidate: p.Candidate, Requested: len(heights),
+		ExtraIgnored: len(b) + len(c), Missing: []finding{}, Mismatches: []finding{},
+		Limit: "Matches are limited to the required checkpoints and declared artifacts. This tool does not authenticate exports or validate the chain."}
 	for _, h := range heights {
 		x, xb := b[h]
 		y, yc := c[h]
+		if xb {
+			r.ExtraIgnored--
+		}
+		if yc {
+			r.ExtraIgnored--
+		}
 		if !xb || !yc {
 			r.Missing = append(r.Missing, finding{h, "checkpoint", x.BlockID, y.BlockID})
 			continue
@@ -114,11 +145,14 @@ func compare(base, candidate manifest) (report, error) {
 		}
 		if x.StateRoot == "" || y.StateRoot == "" {
 			r.Missing = append(r.Missing, finding{h, "state_root", x.StateRoot, y.StateRoot})
-		} else if x.StateRoot != y.StateRoot {
+			continue
+		}
+		r.StateCompared++
+		if x.StateRoot != y.StateRoot {
 			r.Mismatches = append(r.Mismatches, finding{h, "state_root", x.StateRoot, y.StateRoot})
 		}
 	}
-	if r.Compared == 0 || len(r.Missing) != 0 {
+	if len(r.Missing) != 0 {
 		r.Status = "inconclusive"
 	}
 	if len(r.Mismatches) != 0 {
@@ -127,53 +161,105 @@ func compare(base, candidate manifest) (report, error) {
 	return r, nil
 }
 
-func read(path string) (manifest, error) {
+// Prevent duplicate (including case-variant) keys from silently overriding evidence.
+func oneValue(d *json.Decoder, depth int) error {
+	if depth > 32 {
+		return errors.New("manifest nesting too deep")
+	}
+	t, e := d.Token()
+	if e != nil {
+		return e
+	}
+	switch t {
+	case json.Delim('{'):
+		keys := map[string]bool{}
+		for d.More() {
+			k, e := d.Token()
+			if e != nil {
+				return e
+			}
+			s, ok := k.(string)
+			if !ok {
+				return errors.New("invalid object key")
+			}
+			fold := strings.ToLower(s)
+			if keys[fold] {
+				return fmt.Errorf("duplicate JSON key %q", s)
+			}
+			keys[fold] = true
+			if e = oneValue(d, depth+1); e != nil {
+				return e
+			}
+		}
+		_, e = d.Token()
+		return e
+	case json.Delim('['):
+		for d.More() {
+			if e = oneValue(d, depth+1); e != nil {
+				return e
+			}
+		}
+		_, e = d.Token()
+		return e
+	}
+	return nil
+}
+
+func read(path string, into interface{}) (string, error) {
 	const limit = 4 << 20
-	var m manifest
 	f, e := os.Open(path)
 	if e != nil {
-		return m, e
+		return "", e
 	}
 	defer f.Close()
 	raw, e := io.ReadAll(io.LimitReader(f, limit+1))
 	if e != nil {
-		return m, e
+		return "", e
 	}
 	if len(raw) > limit {
-		return m, errors.New("manifest exceeds 4 MiB")
+		return "", errors.New("input exceeds 4 MiB")
+	}
+	check := json.NewDecoder(bytes.NewReader(raw))
+	check.UseNumber()
+	if e = oneValue(check, 0); e != nil {
+		return "", e
+	}
+	if _, e = check.Token(); e != io.EOF {
+		return "", errors.New("unexpected data after JSON document")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if e = d.Decode(&m); e != nil {
-		return m, e
+	if e = d.Decode(into); e != nil {
+		return "", e
 	}
-	var extra interface{}
-	if e = d.Decode(&extra); e != io.EOF {
-		return m, errors.New("unexpected data after manifest")
-	}
-	return m, nil
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
 }
 
 func run(args []string, out, stderr io.Writer) int {
-	if len(args) != 2 {
-		fmt.Fprintln(stderr, "usage: shadow-compare BASELINE.json CANDIDATE.json")
+	if len(args) != 3 {
+		fmt.Fprintln(stderr, "usage: shadow-compare PLAN.json BASELINE.json CANDIDATE.json")
 		return 3
 	}
-	base, e := read(args[0])
+	var p plan
+	var b, c manifest
+	digests := map[string]string{}
+	for i, x := range []struct {
+		name string
+		into interface{}
+	}{{"plan", &p}, {"baseline", &b}, {"candidate", &c}} {
+		sha, e := read(args[i], x.into)
+		if e != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", x.name, e)
+			return 3
+		}
+		digests[x.name] = sha
+	}
+	r, e := compare(p, b, c)
 	if e != nil {
 		fmt.Fprintln(stderr, e)
 		return 3
 	}
-	candidate, e := read(args[1])
-	if e != nil {
-		fmt.Fprintln(stderr, e)
-		return 3
-	}
-	r, e := compare(base, candidate)
-	if e != nil {
-		fmt.Fprintln(stderr, e)
-		return 3
-	}
+	r.InputSHA256 = digests
 	d := json.NewEncoder(out)
 	d.SetIndent("", "  ")
 	if e = d.Encode(r); e != nil {

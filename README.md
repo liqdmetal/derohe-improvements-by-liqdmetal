@@ -1,16 +1,17 @@
-# DEROHE Improvements · HF3
+# DEROHE HF3 | Consolidated candidate
 
-**A public development fork built on DERO Release153 (HF3 follow-up).** This branch starts at [`0e8a907`](https://github.com/deroproject/derohe/releases/tag/Release153). It is not an official DERO release. The active HF4 work is separate; this branch does not merge it.
+This is a review and test branch on **DERO Release153 (HF3)**, not a new network release. It keeps the daemon, wallet and fork schedule unchanged and brings together the conformance tests and offline research tools. HF4 remains separate.
 
-| Start here | What's there |
+| Start here | What you'll find |
 |---|---|
-| [HF3 upstream release](https://github.com/deroproject/derohe/releases/tag/Release153) | Baseline release, upstream notes, and official binaries. |
-| [Parallel proof verification research](research/parallel-verification/) | A scoped experiment plan. No verifier or consensus rule is enabled by the branch. |
-| [derohe-rs](https://github.com/liqdmetal/derohe-rs) | Independent Rust implementation, differential tests, and local WASM proof checking. |
-| [DERO developer toolkit](https://github.com/liqdmetal/dero-dev-tooling) | SDK and local smart-contract simulation tools. |
-| [DERO Stargate diagram library](https://github.com/liqdmetal/DERO.STARGATE.DIAGRAMS) | Editable community explainers. Drafts, not audited specifications. |
+| [Consolidation and build evidence](research/hf3-consolidation/) | What was brought in or held back, verified builds, exact commands, and remaining gates. |
+| [Offline shadow comparison](research/shadow-compare/) | A plan-based comparison of block IDs and state roots, with a runnable synthetic example. |
+| [Parallel verification lab](research/parallel-verification/) | Isolated scheduling tests. No new cryptographic verifier or measured DERO speedup. |
+| [Rust implementation](https://github.com/liqdmetal/derohe-rs) · [developer toolkit](https://github.com/liqdmetal/dero-dev-tooling) · [Stargate diagrams](https://github.com/liqdmetal/DERO.STARGATE.DIAGRAMS) | Companion software and community documentation. |
 
-Local proof checking is not verified chain membership or state. Use upstream release notes for network compatibility and keep experimental measurements separate from network or supply claims.
+**What is verified:** separate stock HF3 and candidate source exports produced byte-identical Linux and Windows amd64 daemon and wallet CLI binaries with the documented build flags. Targeted offline tests passed. The synthetic shadow tests cover both sides omitting the same checkpoint, wrong build hashes, and actual disagreements.
+
+**What is not verified:** no real-node shadow sync or production rollout has happened. A valid proof, a passing fixture and a byte-identical build answer different questions.
 
 ---
 
