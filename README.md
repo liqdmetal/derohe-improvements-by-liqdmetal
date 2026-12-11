@@ -1,3 +1,19 @@
+# DEROHE Improvements · HF3
+
+**A public development fork built on DERO Release153 (HF3 follow-up).** This branch starts at [`0e8a907`](https://github.com/deroproject/derohe/releases/tag/Release153). It is not an official DERO release. The active HF4 work is separate; this branch does not merge it.
+
+| Start here | What's there |
+|---|---|
+| [HF3 upstream release](https://github.com/deroproject/derohe/releases/tag/Release153) | Baseline release, upstream notes, and official binaries. |
+| [Parallel proof verification research](research/parallel-verification/) | A scoped experiment plan. No verifier or consensus rule is enabled by the branch. |
+| [derohe-rs](https://github.com/liqdmetal/derohe-rs) | Independent Rust implementation, differential tests, and local WASM proof checking. |
+| [DERO developer toolkit](https://github.com/liqdmetal/dero-dev-tooling) | SDK and local smart-contract simulation tools. |
+| [DERO Stargate diagram library](https://github.com/liqdmetal/DERO.STARGATE.DIAGRAMS) | Editable community explainers. Drafts, not audited specifications. |
+
+Local proof checking is not verified chain membership or state. Use upstream release notes for network compatibility and keep experimental measurements separate from network or supply claims.
+
+---
+
 # Welcome to DERO
 [Twitter](https://twitter.com/DeroProject) [Discord](https://discord.gg/H95TJDp) [Matrix](https://matrix.to/#/#general:matrix.dero.live) [GitHub](https://github.com/DEROFDN/derohe) [Explorer](https://explorer.derofoundation.org) [Wiki](https://wiki.dero.io)
 
