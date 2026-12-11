@@ -18,7 +18,7 @@ The public [derohe-rs WASM code](https://github.com/liqdmetal/derohe-rs/blob/891
 
 ## Run the scheduling lab
 
-From this directory, run `GO111MODULE=off go test -race`. The tests use synthetic callbacks, not cryptographic proofs. They check ordered agreement between sequential and parallel modes, preservation of reported errors, one evaluation per item, and configured limits. The lab is not integrated into the node or wallet.
+From this directory, run `go test -mod=vendor -race`. The tests use synthetic callbacks, not cryptographic proofs. They check ordered agreement between sequential and parallel modes, preservation of reported errors, one evaluation per item, and configured limits. The lab is not integrated into the node or wallet.
 
 ## Evidence needed before claiming an improvement
 

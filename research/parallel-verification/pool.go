@@ -18,23 +18,23 @@ type Result struct {
 // Check evaluates a batch in input order, preserving each verifier outcome.
 // Jobs must have independent mutable state, and verify must be safe to call
 // concurrently when workers > 1. This research helper is not wired into DERO.
-func Check[T any](jobs []T, workers int, verify func(T) (bool, error)) ([]Result, error) {
-	if len(jobs) > maxItems || workers < 1 || workers > maxWorkers || verify == nil {
+func Check(items, workers int, verify func(index int) (bool, error)) ([]Result, error) {
+	if items < 0 || items > maxItems || workers < 1 || workers > maxWorkers || verify == nil {
 		return nil, fmt.Errorf("invalid lab batch: at most %d items and 1-%d workers", maxItems, maxWorkers)
 	}
-	out := make([]Result, len(jobs))
+	out := make([]Result, items)
 	run := func(i int) {
-		ok, err := verify(jobs[i])
+		ok, err := verify(i)
 		out[i] = Result{Accepted: ok && err == nil, Err: err}
 	}
-	if len(jobs) < 2 || workers == 1 {
-		for i := range jobs {
+	if items < 2 || workers == 1 {
+		for i := 0; i < items; i++ {
 			run(i)
 		}
 		return out, nil
 	}
-	if workers > len(jobs) {
-		workers = len(jobs)
+	if workers > items {
+		workers = items
 	}
 	idx := make(chan int)
 	var wg sync.WaitGroup
@@ -47,7 +47,7 @@ func Check[T any](jobs []T, workers int, verify func(T) (bool, error)) ([]Result
 			}
 		}()
 	}
-	for i := range jobs {
+	for i := 0; i < items; i++ {
 		idx <- i
 	}
 	close(idx)

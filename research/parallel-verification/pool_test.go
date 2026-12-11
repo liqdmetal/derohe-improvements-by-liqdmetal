@@ -10,18 +10,19 @@ import (
 func TestMatchesSequentialAndKeepsErrors(t *testing.T) {
 	jobs := []int{8, 2, 7, 3, 1, 0}
 	noResult := errors.New("synthetic adapter error")
-	test := func(x int) (bool, error) {
+	test := func(i int) (bool, error) {
+		x := jobs[i]
 		if x == 3 {
 			return true, noResult
 		}
 		return x%2 == 0, nil
 	}
-	a, err := Check(jobs, 1, test)
+	a, err := Check(len(jobs), 1, test)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, workers := range []int{2, 4, 32} {
-		b, err := Check(jobs, workers, test)
+		b, err := Check(len(jobs), workers, test)
 		if err != nil || !reflect.DeepEqual(a, b) {
 			t.Fatalf("workers=%d: sequential=%v parallel=%v err=%v", workers, a, b, err)
 		}
@@ -37,7 +38,7 @@ func TestEachItemExactlyOnce(t *testing.T) {
 	for i := range jobs {
 		jobs[i] = i
 	}
-	_, err := Check(jobs, 8, func(i int) (bool, error) {
+	_, err := Check(len(jobs), 8, func(i int) (bool, error) {
 		atomic.AddInt32(&seen[i], 1)
 		return true, nil
 	})
@@ -53,16 +54,16 @@ func TestEachItemExactlyOnce(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	f := func(int) (bool, error) { t.Fatal("invalid batch invoked verifier"); return false, nil }
-	if _, err := Check([]int{1}, 33, f); err == nil {
+	if _, err := Check(1, 33, f); err == nil {
 		t.Fatal("expected worker limit")
 	}
-	if _, err := Check(make([]int, 1025), 1, f); err == nil {
+	if _, err := Check(1025, 1, f); err == nil {
 		t.Fatal("expected batch limit")
 	}
-	if _, err := Check([]int{1}, 1, nil); err == nil {
+	if _, err := Check(1, 1, nil); err == nil {
 		t.Fatal("expected nil verifier error")
 	}
-	if got, err := Check([]int{}, 4, f); err != nil || len(got) != 0 {
+	if got, err := Check(0, 4, f); err != nil || len(got) != 0 {
 		t.Fatal("empty batch failed")
 	}
 }
