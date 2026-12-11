@@ -1,6 +1,6 @@
 # Parallel proof verification: HF3 research plan
 
-**Status:** design note, not a verifier implementation or an HF3 release. No consensus, proof-format, or wallet changes are enabled by this branch.
+**Status:** standalone scheduling lab, not a cryptographic verifier implementation or an HF3 release. No consensus, proof-format, or wallet changes are enabled by this branch.
 
 ## What can be parallelized
 
@@ -15,6 +15,10 @@ The public [derohe-rs WASM code](https://github.com/liqdmetal/derohe-rs/blob/891
 - [DERO developer toolkit](https://github.com/liqdmetal/dero-dev-tooling): SDK and simulated contract workflows, not the production verifier.
 - [DERO Stargate diagrams](https://github.com/liqdmetal/DERO.STARGATE.DIAGRAMS): community diagrams for orientation; draft, not an audited specification.
 - [Bulletproofs paper](https://eprint.iacr.org/2017/1066): scheme background. Implementations on different groups and with different transcripts are not interchangeable.
+
+## Run the scheduling lab
+
+From this directory, run `GO111MODULE=off go test -race`. The tests use synthetic callbacks, not cryptographic proofs. They check ordered agreement between sequential and parallel modes, preservation of reported errors, one evaluation per item, and configured limits. The lab is not integrated into the node or wallet.
 
 ## Evidence needed before claiming an improvement
 
